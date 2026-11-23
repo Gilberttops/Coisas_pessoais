@@ -184,6 +184,20 @@ textarea{min-height:90px;font:12px/1.4 ui-monospace,Menlo,Consolas,monospace;res
 #toast.show{opacity:1;pointer-events:auto}
 #toast button{color:var(--tape);font-weight:700;text-decoration:underline}
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+
+.gate{position:fixed;inset:0;z-index:50;background:var(--bg,#f1f4f2);display:flex;align-items:flex-start;justify-content:center;padding:32px 16px;overflow:auto}
+.gate form{width:100%;max-width:380px;display:flex;flex-direction:column;gap:12px}
+.gate h2{margin:0}.gate label{display:flex;flex-direction:column;gap:4px;font-size:14px}
+.gate input{font:inherit;padding:12px;border:1px solid #9aa;border-radius:10px;background:#fff;color:#111}
+.gate .chk{flex-direction:row;align-items:center;gap:8px}.gate .chk input{padding:0;width:auto}
+.gate .btn{padding:14px;border:0;border-radius:12px;background:#1f4e78;color:#fff;font:600 16px system-ui;cursor:pointer}
+.gate .erro{color:#b00020;min-height:1.2em;margin:0}.gate a{font-size:14px}
+#st{position:fixed;left:12px;bottom:76px;z-index:20;padding:6px 10px;border-radius:999px;background:#333;color:#fff;font:12px system-ui;display:none}
+#st.on{display:block}#st.err{background:#b00020}
+.sheet label.chk{flex-direction:row;align-items:center;gap:10px}.sheet label.chk input{width:22px;height:22px;flex:none;padding:0}
+.hdr{display:flex;gap:14px;align-items:center}
+.usr{display:flex;flex-direction:column;gap:6px;padding:10px 0;border-bottom:1px solid #8884}
+.usr .row{display:flex;gap:8px;flex-wrap:wrap}.usr button{padding:6px 10px}
 </style>
 </head>
 <body>
@@ -272,8 +286,191 @@ function carregar(){
   }catch(e){ storageOk = false; }
   return null;
 }
-var S = carregar() || normalizar(SEED);
-function salvar(){ try{ localStorage.setItem(KEY, JSON.stringify(S)); }catch(e){ storageOk = false; } }
+
+/* ---------- servidor: login + planilha (Apps Script) ---------- */
+var OBRA_ID = 'casa';
+var URL_KEY = 'obra_api_url', TOKEN_KEY = 'obra_token', LOGIN_KEY = 'obra_login';
+var URL_RE = /^(https:\/\/script\.google\.com\/macros\/s\/[A-Za-z0-9_-]+\/exec|http:\/\/localhost:\d+\/exec)$/;
+(function(){
+  var m = /[#&]api=([^&]+)/.exec(location.hash);
+  if(m){ try{ var u = decodeURIComponent(m[1]); if(URL_RE.test(u)) localStorage.setItem(URL_KEY, u); history.replaceState(null, '', location.pathname + location.search); }catch(e){} }
+})();
+var API_FIXA = 'https://script.google.com/macros/s/AKfycbzzavARsP30w5WNWpm4S0ye2MpOGZAT7xSKsbwrFKbe_nYclGNe1EjpvAPhDjply9aE/exec';
+function apiUrl(){ if(API_FIXA) return API_FIXA; try{ var u = localStorage.getItem(URL_KEY) || ''; return URL_RE.test(u) ? u : ''; }catch(e){ return ''; } }
+function getTok(){ try{ var o = JSON.parse(localStorage.getItem(TOKEN_KEY) || 'null'); return o && o.exp > Date.now() ? o.t : null; }catch(e){ return null; } }
+function setTok(t, exp){ try{ if(t) localStorage.setItem(TOKEN_KEY, JSON.stringify({t:t, exp:exp})); else localStorage.removeItem(TOKEN_KEY); }catch(e){} }
+function call(body){
+  var u = apiUrl(); if(!u) return Promise.reject(new Error('Sem endereço do app'));
+  var ctrl = window.AbortController ? new AbortController() : null, to = ctrl ? setTimeout(function(){ ctrl.abort(); }, 30000) : 0;
+  return fetch(u, {method:'POST', body:JSON.stringify(body), headers:{'Content-Type':'text/plain;charset=utf-8'}, redirect:'follow', signal:ctrl ? ctrl.signal : undefined})
+    .then(function(r){ clearTimeout(to); return r.json(); }, function(e){ clearTimeout(to); throw e; });
+}
+var S = normalizar(SEED), online = false, snap = null, me = null, syncing = false, again = false, retryT = 0, opIds = {};
+var gJson = function(g){ return JSON.stringify([g.data, g.descricao, g.valor, g.etapaId, g.fornecedor, g.tipo, g.pagador, !!g.pago, g.venc, g.dataPgto]); };
+var eJson = function(e){ return JSON.stringify([e.nome, e.orcado]); };
+function metaOf(){ return JSON.stringify([S.nome, S.area, S.financ, S.saldoFin, S.prestFin, S.partePct, S.finNota]); }
+function takeSnap(){
+  var s = {meta:metaOf(), et:{}, g:{}};
+  S.etapas.forEach(function(e){ s.et[e.id] = eJson(e); });
+  S.gastos.forEach(function(g){ s.g[g.id] = gJson(g); });
+  return s;
+}
+function aplicarServidor(r){
+  var o = r.obra;
+  PAG = [o.pagadores[0], o.pagadores[1], PAGDIV, 'Financiamento']; DIVP = [o.pagadores[0], o.pagadores[1]];
+  S = normalizar({nome:o.nome, area:o.area, financ:o.financ, saldoFin:o.saldoFin, prestFin:o.prestFin, partePct:o.partePct, finNota:o.finNota, parcFin:[], etapas:r.etapas, gastos:r.gastos});
+  snap = takeSnap();
+}
+function gVals(g){ return {data:g.data, descricao:g.descricao, valor:g.valor, etapaId:g.etapaId, fornecedor:g.fornecedor, tipo:g.tipo, pagador:g.pagador, pago:!!g.pago, venc:g.venc, dataPgto:g.dataPgto}; }
+function diffOps(){
+  var ops = [], m = metaOf(), cur = {}, curE = {};
+  if(m !== snap.meta) ops.push({k:'obra', kind:'update', id:'obra', sig:m, values:{nome:S.nome, area:S.area, financ:S.financ, saldoFin:S.saldoFin, prestFin:S.prestFin, partePct:S.partePct, finNota:S.finNota}});
+  S.etapas.forEach(function(e){
+    curE[e.id] = 1; var j = eJson(e);
+    if(!(e.id in snap.et)) ops.push({k:'etapa', kind:'create', id:e.id, sig:j, values:{nome:e.nome, orcado:e.orcado}});
+    else if(snap.et[e.id] !== j) ops.push({k:'etapa', kind:'update', id:e.id, sig:j, values:{nome:e.nome, orcado:e.orcado}});
+  });
+  S.gastos.forEach(function(g){
+    cur[g.id] = 1; var j = gJson(g);
+    if(!(g.id in snap.g)) ops.push({k:'gasto', kind:'create', id:g.id, sig:j, values:gVals(g)});
+    else if(snap.g[g.id] !== j) ops.push({k:'gasto', kind:'update', id:g.id, sig:j, values:gVals(g)});
+  });
+  Object.keys(snap.g).forEach(function(id){ if(!cur[id]) ops.push({k:'gasto', kind:'remove', id:id, sig:'rm'}); });
+  Object.keys(snap.et).forEach(function(id){ if(!curE[id]) ops.push({k:'etapa', kind:'remove', id:id, sig:'rm'}); });
+  return ops;
+}
+function setStatus(s){
+  var el = document.getElementById('st');
+  if(!el){ el = document.createElement('div'); el.id = 'st'; el.setAttribute('role', 'status'); document.body.appendChild(el); }
+  el.className = s === 'ok' ? '' : (s === 'err' ? 'on err' : 'on');
+  el.textContent = s === 'saving' ? 'Salvando…' : (s === 'err' ? 'Sem conexão. Vou tentar de novo.' : '');
+}
+function salvar(){ if(online) sync(); }
+function aplicarOk(op, r){
+  if(op.kind === 'create'){
+    if(op.k === 'etapa'){
+      S.etapas.forEach(function(e){ if(e.id === op.id) e.id = r.id; });
+      S.gastos.forEach(function(g){ if(g.etapaId === op.id) g.etapaId = r.id; });
+      snap.et[r.id] = op.sig;
+    } else { S.gastos.forEach(function(g){ if(g.id === op.id) g.id = r.id; }); snap.g[r.id] = op.sig; }
+  } else if(op.kind === 'update'){
+    if(op.k === 'obra') snap.meta = op.sig; else if(op.k === 'etapa') snap.et[op.id] = op.sig; else snap.g[op.id] = op.sig;
+  } else { if(op.k === 'etapa') delete snap.et[op.id]; else delete snap.g[op.id]; }
+}
+function sync(){
+  if(syncing){ again = true; return; }
+  clearTimeout(retryT);
+  var ops = diffOps();
+  if(!ops.length){ setStatus('ok'); return; }
+  syncing = true; setStatus('saving');
+  var i = 0;
+  (function next(){
+    if(i >= ops.length){ syncing = false; if(again){ again = false; sync(); } else setStatus('ok'); return; }
+    var op = ops[i], key = op.k + '|' + op.kind + '|' + op.id + '|' + op.sig;
+    var opId = opIds[key] || (opIds[key] = uid() + uid());
+    call({action:'op', t:getTok(), opId:opId, obra:OBRA_ID, entity:op.k, kind:op.kind, id:op.id, values:op.values}).then(function(r){
+      if(r && r.error === 'unauthorized') throw {auth:true};
+      if(r && !r.ok && (r.error === 'validacao' || r.error === 'nao_encontrado' || r.error === 'obra_invalida')){
+        syncing = false; delete opIds[key]; toast((r.message || 'O servidor recusou esse dado') + ' Atualizei a tela com a planilha.'); recarregar(false); return;
+      }
+      if(!r || !r.ok) throw new Error((r && r.message) || 'Falha');
+      delete opIds[key]; aplicarOk(op, r); i++; next();
+    }).catch(function(e){
+      syncing = false;
+      if(e && e.auth){ showGate('Sua sessão expirou. Entre de novo.'); return; }
+      setStatus('err'); retryT = setTimeout(sync, 8000);
+    });
+  })();
+}
+function recarregar(silent){
+  if(silent && (syncing || document.querySelector('.scrim') || !online || diffOps().length)) return Promise.resolve();
+  return call({action:'load', t:getTok(), obra:OBRA_ID}).then(function(r){
+    if(r && r.error === 'unauthorized'){ showGate(''); return; }
+    if(!r || !r.ok) throw new Error((r && r.message) || 'Falha ao carregar');
+    me = r.me; aplicarServidor(r); online = true; hideGate(); render(); setStatus('ok');
+  }).catch(function(e){ if(!online) showGate('Não consegui carregar: ' + (e && e.message ? e.message : 'sem conexão')); else setStatus('err'); });
+}
+function hideGate(){ var g = document.getElementById('gate'); if(g) g.remove(); }
+function showGate(msg){
+  online = false; if(msg !== undefined && /expirou/.test(msg)) setTok(null);
+  hideGate(); fecharSheet();
+  var g = document.createElement('div'); g.id = 'gate'; g.className = 'gate';
+  var lg = ''; try{ lg = localStorage.getItem(LOGIN_KEY) || ''; }catch(e){}
+  g.innerHTML = '<form id="gf" autocomplete="on"><h2>Controle de obra</h2><p>Entre com o seu usuário.</p>' +
+    (apiUrl() ? '' : '<label>Endereço do app (termina em /exec)<input name="url" autocomplete="off" placeholder="https://script.google.com/macros/s/.../exec"></label>') +
+    '<label>Usuário<input name="login" autocomplete="username" autocapitalize="none" value="' + esc(lg) + '"></label>' +
+    '<label>Senha<input type="password" name="senha" autocomplete="current-password"></label>' +
+    '<label class="chk"><input type="checkbox" name="rem" checked> Manter conectado neste aparelho</label>' +
+    '<p class="erro" id="gerr" role="alert">' + esc(msg || '') + '</p><button class="btn" type="submit">Entrar</button>' +
+    (apiUrl() ? '<a href="#" id="gurl">Trocar endereço do app</a>' : '') + '</form>';
+  document.body.appendChild(g);
+  g.querySelector('#gf').addEventListener('submit', function(e){
+    e.preventDefault(); var f = e.target, er = g.querySelector('#gerr');
+    if(f.url){ var u = f.url.value.trim(); if(!URL_RE.test(u)){ er.textContent = 'Endereço inválido. Ele começa com https://script.google.com/macros/s/ e termina com /exec.'; return; } try{ localStorage.setItem(URL_KEY, u); }catch(x){} }
+    er.textContent = 'Entrando…';
+    call({action:'login', login:f.login.value, password:f.senha.value, remember:f.rem.checked}).then(function(r){
+      if(!r || !r.ok){ er.textContent = (r && r.message) || 'Não consegui entrar.'; return; }
+      setTok(r.token, r.exp); try{ localStorage.setItem(LOGIN_KEY, f.login.value.trim()); }catch(x){}
+      recarregar(false);
+    }).catch(function(){ er.textContent = 'Sem conexão com o servidor. Confira o endereço.'; });
+  });
+  var tu = g.querySelector('#gurl'); if(tu) tu.addEventListener('click', function(e){ e.preventDefault(); try{ localStorage.removeItem(URL_KEY); }catch(x){} showGate(''); });
+}
+
+/* ---------- conta e usuários ---------- */
+function abrirConta(){
+  var h = '<h2>Conta</h2><p>' + esc(me.nome) + ' (' + esc(me.login) + ')' + (me.admin ? ' · administrador' : '') + '</p>' +
+    '<div class="actions"><button class="btn ghost" data-c="atualizar">Atualizar da planilha</button><button class="btn ghost" data-c="sair">Sair</button></div>' +
+    '<h3>Trocar minha senha</h3><label>Senha atual<input type="password" name="pa" autocomplete="current-password"></label>' +
+    '<label>Nova senha (mínimo 8)<input type="password" name="pn" autocomplete="new-password"></label><p class="err" id="cerr" role="alert"></p>' +
+    '<div class="actions"><button class="btn" data-c="senha">Trocar senha</button></div>' +
+    '<div id="usrs"></div><div class="actions"><button class="btn ghost" data-act="fechar">Fechar</button></div>';
+  abrirSheet(h);
+  if(me.admin) carregarUsuarios();
+}
+function cerr(m){ var e = document.getElementById('cerr'); if(e) e.textContent = m || ''; }
+function carregarUsuarios(){
+  call({action:'users', t:getTok()}).then(function(r){
+    var box = document.getElementById('usrs'); if(!box || !r || !r.ok) return;
+    box.innerHTML = '<h3>Usuários</h3>' + r.users.map(function(u){
+      return '<div class="usr"><b>' + esc(u.nome) + '</b> <span>(' + esc(u.login) + ')' + (u.admin ? ' · admin' : '') + (u.ativo ? '' : ' · desativado') + '</span><div class="row">' +
+        '<button class="btn ghost" data-c="u-reset" data-id="' + esc(u.id) + '">Nova senha</button>' +
+        (u.id === me.id ? '' : '<button class="btn ghost" data-c="u-ativo" data-id="' + esc(u.id) + '" data-v="' + (u.ativo ? '0' : '1') + '">' + (u.ativo ? 'Desativar' : 'Ativar') + '</button>' +
+        '<button class="btn ghost" data-c="u-admin" data-id="' + esc(u.id) + '" data-v="' + (u.admin ? '0' : '1') + '">' + (u.admin ? 'Tirar admin' : 'Tornar admin') + '</button>') + '</div></div>';
+    }).join('') +
+    '<h3>Novo usuário</h3><label>Nome<input name="un" autocomplete="off"></label><label>Usuário (login)<input name="ul" autocomplete="off" autocapitalize="none"></label>' +
+    '<label>Senha inicial (mínimo 8)<input type="password" name="us" autocomplete="new-password"></label><label class="chk"><input type="checkbox" name="ua"> Administrador</label>' +
+    '<div class="actions"><button class="btn" data-c="u-novo">Criar usuário</button></div>';
+  });
+}
+function userAdmin(kind, id, values){
+  return call({action:'userAdmin', t:getTok(), opId:uid() + uid(), kind:kind, id:id, values:values}).then(function(r){
+    if(r && r.error === 'unauthorized'){ showGate('Sua sessão expirou. Entre de novo.'); return null; }
+    if(!r || !r.ok){ cerr((r && r.message) || 'Não deu certo.'); return null; }
+    cerr(''); toast('Feito'); carregarUsuarios(); return r;
+  }).catch(function(){ cerr('Sem conexão.'); });
+}
+document.addEventListener('click', function(e){
+  var el = e.target.closest('[data-c]'); if(!el) return;
+  var c = el.dataset.c, id = el.dataset.id;
+  if(c === 'conta'){ if(online) abrirConta(); }
+  else if(c === 'atualizar'){ fecharSheet(); recarregar(false).then(function(){ toast('Atualizado'); }); }
+  else if(c === 'sair'){ setTok(null); fecharSheet(); S = normalizar(SEED); document.getElementById('app').innerHTML = ''; showGate(''); }
+  else if(c === 'senha'){
+    var pa = val('pa'), pn = val('pn');
+    call({action:'changePassword', t:getTok(), opId:uid() + uid(), atual:pa, nova:pn}).then(function(r){
+      if(r && r.error === 'unauthorized'){ showGate(''); return; }
+      if(!r || !r.ok){ cerr((r && r.message) || 'Não deu certo.'); return; }
+      setTok(null); showGate('Senha trocada. Entre de novo com a nova senha.');
+    }).catch(function(){ cerr('Sem conexão.'); });
+  }
+  else if(c === 'u-novo') userAdmin('create', '', {nome:val('un'), login:val('ul'), senha:val('us'), admin:!!document.querySelector('[name=ua]:checked')});
+  else if(c === 'u-reset'){ var pw = window.prompt('Nova senha para este usuário (mínimo 8 caracteres):'); if(pw) userAdmin('reset', id, {senha:pw}); }
+  else if(c === 'u-ativo') userAdmin('ativo', id, {ativo:el.dataset.v === '1'});
+  else if(c === 'u-admin') userAdmin('admin', id, {admin:el.dataset.v === '1'});
+});
+document.addEventListener('visibilitychange', function(){ if(!document.hidden) recarregar(true); });
+setInterval(function(){ recarregar(true); }, 120000);
 
 /* ---------- cálculos ---------- */
 function calc(){
@@ -602,7 +799,7 @@ function render(){
   var map = {resumo:vResumo, gastos:vGastos, apagar:vApagar, etapas:vEtapas, quem:vQuem};
   var aviso = storageOk ? '' : '<p class="aviso">Este navegador não permite salvar dados. O que você lançar vai sumir ao fechar a página.</p>';
   document.getElementById('app').innerHTML =
-    '<header class="top"><h1>' + esc(S.nome) + '</h1><button class="link" data-act="backup">Dados e backup</button></header>' +
+    '<header class="top"><h1>' + esc(S.nome) + '</h1><span class="hdr"><button class="link" data-c="conta">Conta</button><button class="link" data-act="backup">Dados da obra</button></span></header>' +
     aviso + map[view]();
   document.querySelectorAll('.nav button').forEach(function(b){
     var on = b.dataset.view === view;
@@ -761,7 +958,7 @@ function salvarEtapa(id){
 
 /* ---------- backup ---------- */
 function abrirBackup(){
-  var h = '<h2>Dados e backup</h2>' +
+  var h = '<h2>Dados da obra</h2>' +
     '<label>Nome da obra<input name="nomeobra" value="' + esc(S.nome) + '" maxlength="60" autocomplete="off"></label>' +
     '<label>Área construída (m²)<input name="area" value="' + (S.area ? String(S.area).replace('.', ',') : '') + '" inputmode="decimal" autocomplete="off" placeholder="Ex.: 76"></label>' +
     '<h3>Financiamento</h3>' +
@@ -769,13 +966,9 @@ function abrirBackup(){
     '<label>Saldo devedor atual (R$)<input name="saldofin" value="' + (S.saldoFin ? S.saldoFin.toFixed(2).replace('.', ',') : '') + '" inputmode="decimal" autocomplete="off" placeholder="0,00"></label>' +
     '<label>Prestação mensal (R$)<input name="prestfin" value="' + (S.prestFin ? S.prestFin.toFixed(2).replace('.', ',') : '') + '" inputmode="decimal" autocomplete="off" placeholder="0,00"></label>' +
     '<label>Minha parte (%)<input name="parte" value="' + String(S.partePct).replace('.', ',') + '" inputmode="decimal" autocomplete="off" placeholder="100"></label>' +
-    '<h3>Fazer backup</h3><p class="hint">Os dados ficam salvos só neste celular. Copie o backup e guarde em um lugar seguro, como uma conversa só sua no WhatsApp.</p>' +
+    '<h3>Cópia dos dados</h3><p class="hint">Os dados ficam na planilha Google, com login. Esta cópia é só uma segurança extra.</p>' +
     '<div class="actions"><button class="btn" data-act="copiar">Copiar backup</button><button class="btn ghost" data-act="csv">Copiar como planilha</button></div>' +
     '<textarea id="bk" readonly aria-label="Texto do backup">' + esc(JSON.stringify(S)) + '</textarea>' +
-    '<h3>Restaurar backup</h3><p class="hint">Cole o texto copiado antes. Isso substitui tudo o que está no app agora.</p>' +
-    '<textarea id="rs" aria-label="Colar backup aqui" placeholder="Cole aqui o backup"></textarea><p class="err" id="err" role="alert"></p>' +
-    '<div class="actions"><button class="btn ghost" data-act="restaurar">Restaurar dados</button>' +
-    '<button class="btn danger" data-act="apagar-tudo">Apagar tudo</button></div>' +
     '<div class="actions"><button class="btn ghost" data-act="salvar-nome">Fechar</button></div>';
   abrirSheet(h);
 }
@@ -833,7 +1026,9 @@ document.addEventListener('input', function(e){
 });
 document.addEventListener('keydown', function(e){ if(e.key === 'Escape') fecharSheet(); });
 
-render();
+
+if(apiUrl() && getTok()){ document.getElementById('app').innerHTML = '<p style="padding:24px">Carregando…</p>'; recarregar(false); }
+else showGate('');
 })();
 </script>
 </body>

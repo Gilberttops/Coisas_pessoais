@@ -6,7 +6,9 @@ nav button{flex:1;padding:10px;border:1px solid #bbb;border-radius:10px;backgrou
 nav button[aria-selected=true]{background:#1f4e78;color:#fff;border-color:#1f4e78}
 iframe{flex:1;border:0;width:100%;display:none}iframe.on{display:block}
 @media(prefers-color-scheme:dark){body{background:#111;color:#eee}nav{background:#1c1c1c;border-color:#333}nav button{background:#222;color:#eee;border-color:#444}}
-</style></head><body>
+</style><script>
+(function(){var m=/[#&]api=([^&]+)/.exec(location.hash);if(m){try{var u=decodeURIComponent(m[1]);if(/^https:\/\/script\.google\.com\/macros\/s\/[A-Za-z0-9_-]+\/exec$/.test(u))localStorage.setItem('obra_api_url',u);history.replaceState(null,'',location.pathname+location.search);}catch(e){}}})();
+</script></head><body>
 <nav role="tablist"><button role="tab" aria-selected="true" data-t="casa">Casa</button><button role="tab" aria-selected="false" data-t="edicula">Edícula / obra</button></nav>
 <iframe id="casa" class="on" src="casa.html" title="Controle da casa"></iframe>
 <iframe id="edicula" src="edicula.html" title="Controle da edícula"></iframe>
