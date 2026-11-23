@@ -1,0 +1,19 @@
+<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><title>Controle de obra</title>
+<style>
+html,body{height:100%;margin:0}body{display:flex;flex-direction:column;font-family:system-ui,sans-serif;background:#fff;color:#111}
+nav{display:flex;gap:6px;padding:8px;border-bottom:1px solid #ccc;background:#f4f4f4}
+nav button{flex:1;padding:10px;border:1px solid #bbb;border-radius:10px;background:#fff;font:600 15px system-ui;cursor:pointer}
+nav button[aria-selected=true]{background:#1f4e78;color:#fff;border-color:#1f4e78}
+iframe{flex:1;border:0;width:100%;display:none}iframe.on{display:block}
+@media(prefers-color-scheme:dark){body{background:#111;color:#eee}nav{background:#1c1c1c;border-color:#333}nav button{background:#222;color:#eee;border-color:#444}}
+</style></head><body>
+<nav role="tablist"><button role="tab" aria-selected="true" data-t="casa">Casa</button><button role="tab" aria-selected="false" data-t="edicula">Edícula / obra</button></nav>
+<iframe id="casa" class="on" src="casa.html" title="Controle da casa"></iframe>
+<iframe id="edicula" src="edicula.html" title="Controle da edícula"></iframe>
+<script>
+document.querySelectorAll('nav button').forEach(function(b){b.onclick=function(){
+  document.querySelectorAll('nav button').forEach(function(x){x.setAttribute('aria-selected',x===b)});
+  document.querySelectorAll('iframe').forEach(function(f){f.classList.toggle('on',f.id===b.dataset.t)});
+  try{localStorage.setItem('aba',b.dataset.t)}catch(e){}};});
+try{var a=localStorage.getItem('aba');if(a){var x=document.querySelector('[data-t='+a+']');if(x)x.click()}}catch(e){}
+</script></body></html>
