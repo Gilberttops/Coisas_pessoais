@@ -317,7 +317,7 @@ function takeSnap(){
 }
 function aplicarServidor(r){
   var o = r.obra;
-  PAG = [o.pagadores[0], o.pagadores[1], PAGDIV, 'Financiamento']; DIVP = [o.pagadores[0], o.pagadores[1]];
+  PAG = o.pagadores.concat([PAGDIV, 'Financiamento']); DIVP = o.pagadores.length > 2 ? [o.pagadores[1], o.pagadores[2]] : [o.pagadores[0], o.pagadores[1]];
   S = normalizar({nome:o.nome, area:o.area, financ:o.financ, saldoFin:o.saldoFin, prestFin:o.prestFin, partePct:o.partePct, finNota:o.finNota, parcFin:[], etapas:r.etapas, gastos:r.gastos});
   snap = takeSnap();
 }

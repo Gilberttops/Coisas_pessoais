@@ -21,7 +21,7 @@ var MAXV = 1e9;
 // Abas: Obras (ID|Nome|Área m²|Financiado|Saldo devedor|Prestação|Minha parte %|Nota|Pessoa 1|Pessoa 2)
 //       Etapas (ID|Obra|Nome|Orçado|Ordem)
 //       Gastos (ID|Obra|Data|Descrição|Valor|Etapa|Fornecedor|Tipo|Quem pagou|Pago?|Vencimento|Data pgto|Criado por|Criado em|Alterado em)
-var H_OBRAS = ['ID', 'Nome', 'Área (m²)', 'Financiado', 'Saldo devedor', 'Prestação', 'Minha parte (%)', 'Nota', 'Pessoa 1', 'Pessoa 2'];
+var H_OBRAS = ['ID', 'Nome', 'Área (m²)', 'Financiado', 'Saldo devedor', 'Prestação', 'Minha parte (%)', 'Nota', 'Pessoa 1', 'Pessoa 2', 'Pessoa 3 (opcional)'];
 var H_ETAPAS = ['ID', 'Obra', 'Nome', 'Orçado', 'Ordem'];
 var H_GASTOS = ['ID', 'Obra', 'Data', 'Descrição', 'Valor', 'Etapa', 'Fornecedor', 'Tipo', 'Quem pagou', 'Pago?', 'Vencimento', 'Data pgto', 'Criado por', 'Criado em', 'Alterado em'];
 
@@ -179,7 +179,7 @@ function criarAbas_() {
   if (!so) {
     so = ss.insertSheet('Obras');
     so.getRange(1, 1, 1, H_OBRAS.length).setValues([H_OBRAS]).setFontWeight('bold'); so.setFrozenRows(1);
-    Object.keys(OBRAS).forEach(function (id) { so.appendRow([id, OBRAS[id], 0, 0, 0, 0, 100, '', 'Pessoa 1', 'Pessoa 2']); });
+    Object.keys(OBRAS).forEach(function (id) { so.appendRow([id, OBRAS[id], 0, 0, 0, 0, 100, '', 'Pessoa 1', 'Pessoa 2', '']); });
   }
   var se = ss.getSheetByName('Etapas');
   if (!se) {
@@ -258,14 +258,14 @@ function simNao_(v) { var s = String(v == null ? '' : v).trim().toLowerCase(); r
 function obraRow_(id) {
   var sh = sheet_('Obras'), last = sh.getLastRow();
   if (last < 2) return null;
-  var vals = sh.getRange(2, 1, last - 1, 10).getValues();
+  var vals = sh.getRange(2, 1, last - 1, 11).getValues();
   for (var i = 0; i < vals.length; i++) if (String(vals[i][0]) === id) return { row: i + 2, v: vals[i] };
   return null;
 }
 function obraObj_(o) {
-  var v = o.v, p1 = String(v[8] || 'Pessoa 1').trim() || 'Pessoa 1', p2 = String(v[9] || 'Pessoa 2').trim() || 'Pessoa 2';
+  var v = o.v, p1 = String(v[8] || 'Pessoa 1').trim() || 'Pessoa 1', p2 = String(v[9] || 'Pessoa 2').trim() || 'Pessoa 2', p3 = String(v[10] || '').trim();
   return { id: String(v[0]), nome: String(v[1] || ''), area: numCell_(v[2]), financ: numCell_(v[3]), saldoFin: numCell_(v[4]), prestFin: numCell_(v[5]),
-    partePct: numCell_(v[6]) || 100, finNota: String(v[7] || ''), pagadores: [p1, p2] };
+    partePct: numCell_(v[6]) || 100, finNota: String(v[7] || ''), pagadores: p3 ? [p1, p2, p3] : [p1, p2] };
 }
 // Linhas digitadas direto na planilha vêm sem ID: dá o ID aqui, dentro da trava.
 function assignMissingIds_(sh, prefix, obraId, colObra, lastCol, needCol) {
