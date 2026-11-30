@@ -18,6 +18,10 @@ var LOCAIS = ['', 'Abdômen', 'Coxa', 'Braço'];
 // Campos por entidade: [chave, título, tipo, min, max, 'int' = inteiro (aceita 1.500 como mil)]
 // Colunas na planilha: ID | Usuário | campos... | Criado em | Alterado em
 var SCHEMA = {
+  treino: { aba: 'Treinos', prefixo: 'T', campos: [
+    ['data', 'Data', 'date'], ['perfil', 'Modelo', 'text'], ['minutos', 'Minutos', 'num', 1, 240, 'int'],
+    ['esforco', 'Esforço (1–10)', 'num', 1, 10, 'int'], ['desconforto', 'Desconforto (0–10)', 'num', 0, 10, 'int'],
+    ['obs', 'Obs', 'text'], ['detalhes', 'Séries JSON', 'json'], ['envio', 'Identificador do envio', 'text'], ['assinatura', 'Assinatura do conteúdo', 'text']] },
   peso: { aba: 'Peso', prefixo: 'P', campos: [
     ['data', 'Data', 'date'], ['peso', 'Peso (kg)', 'num', 20, 300], ['gordura', 'Gordura (%)', 'num', 1, 75],
     ['agua', 'Água (%)', 'num', 20, 85], ['musculo', 'Músculo (%)', 'num', 10, 75], ['osso', 'Massa óssea (kg)', 'num', 0.5, 25],
@@ -285,6 +289,7 @@ function load_(u) {
   var out = { ok: true, me: { id: u.id, nome: u.nome, login: u.login, admin: u.admin }, config: readConfig_(ss, u.id), strava: stravaStatus_(u.id), hc: hcStatus_(u.id) };
   Object.keys(SCHEMA).forEach(function (k) { out[k] = readRows_(ss, SCHEMA[k], u.id); });
   out.sono = readSono_(ss, u.id);
+  out.treinosVersion = 1;
   return out;
 }
 // Aba Sono (do relógio): últimas 90 noites do usuário
@@ -363,6 +368,8 @@ function adminUsuario_(me, body) {
 // ---------- Gravação ----------
 function handleOp_(u, body) {
   if (!/^[a-z0-9]{8,40}$/i.test(String(body.opId || ''))) return { ok: false, error: 'opid_invalido' };
+  // O identificador fica junto da sessão: retry continua seguro mesmo após expirar o cache.
+  if (body.entity === 'treino') return runOp_(u, body);
   var cache = CacheService.getScriptCache(), key = 'op_' + u.id + '_' + body.opId;
   var done = cache.get(key);
   if (done) { var r0 = JSON.parse(done); r0.repeated = true; return r0; }
@@ -381,9 +388,21 @@ function runOp_(u, body) {
   if (!sc || !Object.prototype.hasOwnProperty.call(SCHEMA, body.entity)) return { ok: false, error: 'entidade_invalida' };
   var sh = sheetFor_(ss, sc), now = new Date(), n = sc.campos.length;
 
+  if (body.entity === 'treino' && body.kind !== 'create') return { ok: false, error: 'operacao_invalida', message: 'Sessões de treino são registros concluídos e não podem ser alteradas por esta versão.' };
+
   if (body.kind === 'create') {
     var v = validate_(sc, body.values || {}, true);
     if (!v.ok) return v;
+    if (body.entity === 'treino') {
+      v.values.envio = String(body.opId);
+      var conteudo = sc.campos.filter(function(c){return c[0] !== 'envio' && c[0] !== 'assinatura';}).map(function(c){return v.values[c[0]];});
+      v.values.assinatura = toHex_(Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, JSON.stringify(conteudo), Utilities.Charset.UTF_8));
+      var anteriores = readRows_(ss, sc, u.id).filter(function(r){ return r.envio === v.values.envio; });
+      if (anteriores.length) {
+        var igual = anteriores[0].assinatura === v.values.assinatura;
+        return igual ? { ok: true, id: anteriores[0].id, repeated: true } : { ok: false, error: 'conflito_envio', message: 'Este envio já foi usado com outro conteúdo. Recarregue e confira o histórico.' };
+      }
+    }
     var id = nextId_(sh, sc.prefixo);
     var row = [id, u.id].concat(sc.campos.map(function (c) { return v.values[c[0]]; })).concat([now, now]);
     var r = sh.getLastRow() + 1;
@@ -434,11 +453,21 @@ function validate_(sc, src, requireDate) {
       if (isNaN(x)) { erros.push(c[1] + ': número inválido'); return; }
       if (x < c[3] || x > c[4]) { erros.push(c[1] + ' fora da faixa (' + c[3] + ' a ' + c[4] + ')'); return; }
       out[k] = Math.round(x * 100) / 100;
+    } else if (c[2] === 'json') {
+      var detalhes = validarSeriesTreino_(raw);
+      if (!detalhes.ok) erros.push(detalhes.message);
+      else out[k] = detalhes.value;
     } else {
       out[k] = sanitizeText_(raw);
     }
   });
   if (sc.aba === 'Peso' && out.peso === '') erros.push('Informe o peso');
+  if (sc.aba === 'Treinos') {
+    if (['casa', 'inicio', 'apoio'].indexOf(out.perfil) < 0) erros.push('Modelo de treino inválido');
+    ['minutos', 'esforco', 'desconforto'].forEach(function(k) {
+      if (out[k] === '' || !isFinite(out[k]) || Math.floor(out[k]) !== out[k]) erros.push(k + ': informe um número inteiro');
+    });
+  }
   if (sc.aba === 'Atividades' && !out.tipo) erros.push('Informe o tipo de atividade');
   if (sc.aba === 'Atividades' && out.minutos === '') erros.push('Informe os minutos');
   if (sc.aba === 'Diario' && out.pa_sis !== '' && out.pa_dia !== '' && out.pa_dia >= out.pa_sis) erros.push('PA diastólica deve ser menor que a sistólica');
@@ -450,6 +479,33 @@ function validate_(sc, src, requireDate) {
   if (erros.length) return { ok: false, error: 'validacao', message: erros.join('; ') };
   return { ok: true, values: out };
 }
+// Payload canônico: apenas séries concluídas, sem HTML nem nomes livres de exercícios.
+function validarSeriesTreino_(raw) {
+  var falha = { ok: false, message: 'Séries inválidas: confira exercício, repetições e carga.' };
+  if (typeof raw !== 'string' || raw.length > 16000) return falha;
+  var a;
+  try { a = JSON.parse(raw); } catch (e) { return falha; }
+  if (!Array.isArray(a) || !a.length || a.length > 12) return falha;
+  var ids = ['agachar', 'romeno', 'ponte', 'panturrilha', 'remada', 'supino', 'rosca', 'parede', 'quadril'], seen = {}, count = 0;
+  var result = [];
+  for (var i = 0; i < a.length; i++) {
+    var ex = a[i];
+    if (!ex || typeof ex !== 'object' || ids.indexOf(ex.id) < 0 || seen[ex.id] || !Array.isArray(ex.series) || !ex.series.length || ex.series.length > 4) return falha;
+    if (Object.keys(ex).some(function(k){ return ['id', 'series'].indexOf(k) < 0; })) return falha;
+    seen[ex.id] = true;
+    var series = [];
+    for (var j = 0; j < ex.series.length; j++) {
+      var s = ex.series[j];
+      if (!s || Object.keys(s).some(function(k){ return ['reps', 'kg'].indexOf(k) < 0; })) return falha;
+      if (typeof s.reps !== 'number' || !isFinite(s.reps) || s.reps < 1 || s.reps > 100 || s.reps % 1 !== 0) return falha;
+      if (typeof s.kg !== 'number' || !isFinite(s.kg) || s.kg < 0 || s.kg > 100 || Math.abs(s.kg * 100 - Math.round(s.kg * 100)) > 0.000001) return falha;
+      series.push({ reps: s.reps, kg: s.kg }); count++;
+    }
+    result.push({ id: ex.id, series: series });
+  }
+  return count ? { ok: true, value: JSON.stringify(result) } : falha;
+}
+
 // Evita injeção de fórmula na planilha (texto começando com = + - @)
 function sanitizeText_(v) {
   var s = String(v == null ? '' : v).slice(0, 300);

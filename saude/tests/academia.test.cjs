@@ -1,0 +1,13 @@
+const fs=require('node:fs'),vm=require('node:vm'),assert=require('node:assert/strict'),path=require('node:path');
+const base=path.resolve(__dirname,'..'),html=fs.readFileSync(path.join(base,'index.html'),'utf8');
+const code=html.slice(html.indexOf('var ACADEMIA_EX='),html.indexOf('// ---------- navegação ----------'));
+const ctx={NO_GOOGLE:true,S:{data:{me:{id:'userA'}}},$:()=>({addEventListener(){}})};vm.createContext(ctx);vm.runInContext(code,ctx);
+const good={versao:1,treinos:[{nome:'A',itens:[{id:'acad_remada_barra',numero:'52',biset:false}]}]};
+assert.equal(ctx.academiaValidar(good).treinos[0].itens[0].id,'acad_remada_barra');
+for(const id of ['__proto__','constructor','https://example.com/a.png','<img onerror=alert(1)>'])assert.throws(()=>ctx.academiaValidar({...good,treinos:[{nome:'A',itens:[{id,numero:'',biset:false}]}]}));
+assert.throws(()=>ctx.academiaValidar({...good,treinos:Array(11).fill(good.treinos[0])}));
+assert.throws(()=>ctx.academiaValidar({...good,treinos:[{nome:'A',itens:[{id:'acad_remada_barra',numero:'<script>',biset:false}]}]}));
+const a=ctx.academiaChave();ctx.S.data.me.id='userB';assert.notEqual(a,ctx.academiaChave());
+assert.equal(Object.keys(ctx.ACADEMIA_EX).length,24);
+for(const id of Object.keys(ctx.ACADEMIA_EX))assert.ok(fs.existsSync(path.join(base,ctx.academiaUrl(id))),id);
+console.log('PASS: importação de ficha, entradas inválidas, isolamento local e 24 imagens.');
