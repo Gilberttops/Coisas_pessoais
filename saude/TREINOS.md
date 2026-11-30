@@ -65,7 +65,7 @@ O histórico carrega as sessões do usuário sem paginação, seguindo o app exi
 
 O catálogo de consulta contém 58 opções, com busca por nome e filtros por região e equipamento. Todas têm figura ampliável; não são adicionadas automaticamente aos modelos. As imagens são geradas por IA e ilustrativas, não uma prescrição.
 
-A aba Academia aceita uma ficha JSON validada e guarda a sequência somente no navegador, com chave por usuário. Essa ficha ainda não sincroniza com Apps Script; deve ser importada em cada dispositivo. A ficha pessoal em `fichas-pessoais/ficha-academia.json` está ignorada pelo Git, e os prints não integram os arquivos públicos. A prévia local carrega a ficha pronta para conferência.
+A aba Academia aceita uma ficha validada e guarda o documento na aba Config da planilha, com chave ficha_academia e identificação do usuário autenticado. O login carrega a mesma ficha no PC e no celular. Cada gravação tem revisão para impedir sobrescrita silenciosa entre aparelhos; reenviar o mesmo conteúdo retorna a ficha existente. O botão de migração transfere uma ficha antiga do navegador uma única vez. A ficha pessoal em `fichas-pessoais/ficha-academia.json` está ignorada pelo Git, e os prints não integram os arquivos públicos. A prévia local carrega a ficha pronta para conferência.
 
 A ficha recebida tem A (10), B (9) e C (8): 27 itens, 26 ilustrados e Hack sentado pendente de identificar o aparelho. O bi-set francês/banco foi preservado. Séries, repetições, cargas e descanso não foram inventados. São 24 imagens novas em `assets/academia`; supino reto e elevações reutilizam o catálogo.
 

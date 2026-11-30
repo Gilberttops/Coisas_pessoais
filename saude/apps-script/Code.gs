@@ -261,6 +261,7 @@ function api(body) {
     if (!u) return { ok: false, error: 'unauthorized' };
     switch (body.action) {
       case 'load': return load_(u);
+      case 'academiaSalvar': return comLock_(body, function(u){ return salvarFichaAcademia_(u,body); });
       case 'syncStrava': return sincronizarStrava_(u.id, false);
       case 'stravaSetup': return comLock_(body, function (u) { return stravaSetup_(u, body.values || {}); });
       case 'stravaLink': return stravaLink_(u);
@@ -290,6 +291,8 @@ function load_(u) {
   Object.keys(SCHEMA).forEach(function (k) { out[k] = readRows_(ss, SCHEMA[k], u.id); });
   out.sono = readSono_(ss, u.id);
   out.treinosVersion = 1;
+  out.academiaVersion = 1;
+  out.academia = lerFichaAcademia_(ss,u.id);
   return out;
 }
 // Aba Sono (do relógio): últimas 90 noites do usuário
@@ -614,4 +617,36 @@ function parseNumBR(input) {
   }
   var n = parseFloat(s);
   return isNaN(n) ? NaN : (neg ? -n : n);
+}
+
+// Ficha pessoal: um documento por usuário na aba Config existente.
+function validarFichaAcademia_(f){
+ var ids=["acad_remada_supinada", "acad_remada_barra", "acad_cavalinho", "acad_puxador_triangulo", "acad_pulley_frente", "acad_rosca21", "acad_scott", "acad_zottman", "acad_abdominal_maquina", "acad_infra_paralelas", "acad_voador", "acad_supino_vertical", "acad_crucifixo45", "acad_triceps_inverso", "acad_triceps_frances", "acad_triceps_banco", "acad_desenv_maquina", "acad_adutor", "acad_abdutor", "acad_extensora", "acad_leg45", "acad_mesa_flexora", "acad_cadeira_flexora", "acad_panturrilha_vertical", "supino_banco", "acad_elevacoes", "acad_hack_pendente"];
+ if(!f||typeof f!=='object'||Object.keys(f).some(function(k){return ['versao','treinos'].indexOf(k)<0;})||f.versao!==1||!Array.isArray(f.treinos)||!f.treinos.length||f.treinos.length>10)throw Error('Ficha inválida.');
+ var clean={versao:1,treinos:f.treinos.map(function(t){
+  if(!t||Object.keys(t).some(function(k){return ['nome','itens'].indexOf(k)<0;})||typeof t.nome!=='string'||!t.nome.trim()||t.nome.length>40||!Array.isArray(t.itens)||!t.itens.length||t.itens.length>30)throw Error('Treino inválido.');
+  return {nome:t.nome.trim(),itens:t.itens.map(function(x){
+   if(!x||Object.keys(x).some(function(k){return ['id','numero','biset'].indexOf(k)<0;})||typeof x.id!=='string'||ids.indexOf(x.id)<0||typeof x.numero!=='string'||!/^\d{0,5}$/.test(x.numero)||typeof x.biset!=='boolean')throw Error('Exercício inválido.');
+   return {id:x.id,numero:x.numero,biset:x.biset};
+  })};
+ })};
+ if(JSON.stringify(clean).length>35000)throw Error('Ficha grande demais.');return clean;
+}
+function lerFichaAcademia_(ss,uid){
+ var raw=readConfig_(ss,uid).ficha_academia;if(!raw)return null;
+ var d=JSON.parse(String(raw));return {revisao:String(d.revisao),ficha:validarFichaAcademia_(d.ficha)};
+}
+function salvarFichaAcademia_(u,body){
+ var ficha;try{ficha=validarFichaAcademia_(body.ficha);}catch(e){return {ok:false,error:'validacao',message:String(e.message)};}
+ if(body.revisao!==null&&typeof body.revisao!=='string')return {ok:false,error:'validacao',message:'Revisão inválida.'};
+ var ss=SpreadsheetApp.getActiveSpreadsheet(),atual=lerFichaAcademia_(ss,u.id);
+ if(atual&&JSON.stringify(atual.ficha)===JSON.stringify(ficha))return {ok:true,academia:atual,repeated:true};
+ if((atual?atual.revisao:null)!==body.revisao)return {ok:false,error:'conflito_ficha',message:'A ficha mudou em outro aparelho. Recarregue antes de substituir.'};
+ var sh=configSheet_(ss),vals=sh.getLastRow()<2?[]:sh.getRange(2,1,sh.getLastRow()-1,2).getValues(),row=0;
+ for(var i=0;i<vals.length;i++)if(String(vals[i][0])===u.id&&String(vals[i][1])==='ficha_academia'){row=i+2;break;}
+ var doc={revisao:Utilities.getUuid(),ficha:ficha},raw=JSON.stringify(doc);
+ if(row)sh.getRange(row,3).setNumberFormat('@').setValue(raw);
+ else sh.getRange(sh.getLastRow()+1,1,1,3).setValues([[u.id,'ficha_academia',raw]]);
+ auditLog_('update','ficha_academia',u.id,atual,doc,'',u.id);
+ return {ok:true,academia:doc};
 }

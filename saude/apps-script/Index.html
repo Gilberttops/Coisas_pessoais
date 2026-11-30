@@ -352,7 +352,7 @@ nav{overflow-x:auto}nav button{min-width:64px;min-height:48px}
   </section>
 <section id="tab-academia" class="tab hide">
 <div class="hero"><p class="muted">FICHA DO PROFESSOR</p><h2>Treinos da academia</h2><p>Consulte as ilustrações e a sequência da sua ficha.</p></div>
-<div class="card"><label>Importar minha ficha (JSON)<input type="file" id="academiaImportar" accept=".json,application/json"></label><p id="academiaStatus" role="status"></p><p class="muted">A ficha fica apenas neste navegador, separada por usuário. Não sincroniza com o Apps Script. Guarde o arquivo para importar em outro dispositivo.</p></div>
+<div class="card"><label>Importar minha ficha (JSON)<input type="file" id="academiaImportar" accept=".json,application/json"></label><button type="button" class="btn sec hide" id="academiaMigrar">Salvar ficha deste aparelho na planilha</button><details><summary>Importar por texto</summary><label>Conteúdo da ficha<textarea id="academiaTexto" rows="5" style="width:100%;font:inherit" maxlength="40000"></textarea></label><button type="button" class="btn sec" id="academiaTextoSalvar">Importar e salvar na planilha</button></details><p id="academiaStatus" role="status"></p><p class="muted">A ficha fica salva na sua planilha, vinculada ao seu usuário. Entre com a mesma conta do Saúde no PC e no celular para ver os mesmos treinos.</p></div>
 <div class="card"><p>As ilustrações mostram aparelhos genéricos. Confirme ajustes e execução no aparelho real com o professor.</p><p><b>Séries, repetições, cargas e descanso:</b> não informados nos prints. Siga a ficha completa do professor.</p></div>
 <div id="academiaConteudo"></div></section>
 </main>
@@ -417,7 +417,7 @@ function sortAsc(a){ return sortDesc(a).reverse(); }
 // ---------- sessão ----------
 function getTok(){ try { var o = JSON.parse(localStorage.getItem(TOKEN_KEY) || 'null'); return o && o.exp > Date.now() ? o.t : null; } catch(e){ return null; } }
 function setTok(t, exp){ try { if (t) localStorage.setItem(TOKEN_KEY, JSON.stringify({t: t, exp: exp})); else localStorage.removeItem(TOKEN_KEY); } catch(e){} }
-function showLogin(){ $('#academiaConteudo').innerHTML = ''; $('#academiaStatus').textContent = ''; if (typeof W !== "undefined" && W) { treinoReset(); W.owner = null; } var semUrl = NO_GOOGLE && !window.MOCK_API && !apiUrl(); $('#lblUrl').classList.toggle('hide', !semUrl); $('#trocarUrl').classList.toggle('hide', !NO_GOOGLE || semUrl || !!window.MOCK_API); S.t = null; S.data = null; setTok(null); ['#kpis','#kMed','#chartPeso','#chartComp','#chartAtiv','#lPeso','#lAtiv','#lDia','#lMed','#lUsers','#quem','#hcLinkBox'].forEach(function(s){ $(s).innerHTML = ''; }); $('#fCfg').reset(); $('#fStrava').reset(); $('#fSenha').reset(); $('#fUser').reset(); $('#cardUsers').classList.add('hide'); Object.keys(FORMS).forEach(resetForm); try { $('#fLogin').login.value = localStorage.getItem('saude_login') || ''; } catch(e){} $('#login').classList.remove('hide'); $$('.tab').forEach(function(x){ x.classList.add('hide'); }); $('#nav').classList.add('hide'); $('#sair').classList.add('hide'); }
+function showLogin(){ $('#academiaConteudo').innerHTML = ''; $('#academiaStatus').textContent = ''; $('#academiaTexto').value=''; if (typeof W !== "undefined" && W) { treinoReset(); W.owner = null; } var semUrl = NO_GOOGLE && !window.MOCK_API && !apiUrl(); $('#lblUrl').classList.toggle('hide', !semUrl); $('#trocarUrl').classList.toggle('hide', !NO_GOOGLE || semUrl || !!window.MOCK_API); S.t = null; S.data = null; setTok(null); ['#kpis','#kMed','#chartPeso','#chartComp','#chartAtiv','#lPeso','#lAtiv','#lDia','#lMed','#lUsers','#quem','#hcLinkBox'].forEach(function(s){ $(s).innerHTML = ''; }); $('#fCfg').reset(); $('#fStrava').reset(); $('#fSenha').reset(); $('#fUser').reset(); $('#cardUsers').classList.add('hide'); Object.keys(FORMS).forEach(resetForm); try { $('#fLogin').login.value = localStorage.getItem('saude_login') || ''; } catch(e){} $('#login').classList.remove('hide'); $$('.tab').forEach(function(x){ x.classList.add('hide'); }); $('#nav').classList.add('hide'); $('#sair').classList.add('hide'); }
 function handleErr(r){ if (r && r.error === 'unauthorized'){ showLogin(); msg('Sessão expirada. Entre de novo.'); return true; } return false; }
 
 $('#fLogin').addEventListener('submit', function(e){
@@ -466,15 +466,34 @@ function academiaValidar(f){
 function academiaChave(){return 'saude_ficha_academia_v1_'+String(S.data.me.id);}
 function academiaRender(){
  var box=$('#academiaConteudo');box.innerHTML='';if(!S.data||!S.data.me)return;
- var ficha;try{var raw=window.ACADEMIA_DEMO||JSON.parse(localStorage.getItem(academiaChave())||'null');if(raw)ficha=academiaValidar(raw);}catch(e){$('#academiaStatus').textContent='Não foi possível ler a ficha local. Importe o arquivo novamente.';}
- if(!ficha){box.innerHTML='<p>Importe sua ficha para visualizar os treinos aqui.</p>';return;}
+ var ficha;try{var raw=window.ACADEMIA_DEMO||(S.data.academia&&S.data.academia.ficha)||null;if(raw)ficha=academiaValidar(raw);}catch(e){$('#academiaStatus').textContent='Não foi possível ler a ficha local. Importe o arquivo novamente.';}
+ $('#academiaMigrar').classList.toggle('hide',!!ficha||!academiaLocal());
+ if(!ficha){box.innerHTML='<p>Nenhuma ficha salva na planilha. Importe uma vez para acessar em todos os seus aparelhos.</p>';return;}
  box.innerHTML=ficha.treinos.map(function(t){return '<div class="card"><h2>Treino '+esc(t.nome)+' · '+t.itens.length+' itens</h2>'+t.itens.map(function(x,n){var e=ACADEMIA_EX[x.id]||(x.id==='supino_banco'?TREINO_EX.supino_banco:x.id==='acad_elevacoes'?{nome:'Elevação lateral e frontal',como:'São dois movimentos diferentes. Consulte as duas figuras e confirme com o professor a sequência prescrita.',erro:'Não use impulso nem eleve os ombros.'}:{nome:'HACK SENTADO',como:'Aparelho a confirmar. Envie uma foto maior ou confirme o modelo com o professor.',erro:'Ilustração pendente para evitar representar o aparelho errado.'});
  var imgs=x.id==='acad_hack_pendente'?'<p><b>Aparelho a confirmar · imagem pendente</b></p>':x.id==='acad_elevacoes'?treinoFigura('elevacao_lateral')+treinoFigura('elevacao_frontal'):x.id==='supino_banco'?treinoFigura('supino_banco'):'<figure class="treino-fig"><button type="button" data-acad-imagem="'+x.id+'" aria-label="Ampliar '+esc(e.nome)+'"><img src="'+academiaUrl(x.id)+'" alt="'+esc(e.nome)+': etapas do movimento" loading="lazy" width="1536" height="1024"></button><figcaption>Toque para ampliar</figcaption></figure>';
  return '<details class="catalogo-item"><summary>'+(n+1)+'. '+esc(e.nome)+(x.numero?' · Nº '+esc(x.numero):'')+(x.biset?' · Bi-set':'')+'</summary>'+imgs+'<p><b>Como fazer:</b> '+esc(e.como)+'</p><p><b>Cuidados:</b> '+esc(e.erro)+'</p>'+(x.biset?'<p class="muted">Tríceps francês + tríceps banco: bi-set indicado no print. Confirme a pausa com o professor.</p>':'')+'</details>';
  }).join('')+'</div>';}).join('');
 }
 function academiaUrl(id){return (NO_GOOGLE?'assets/academia/':'https://gilberttops.github.io/Coisas_pessoais/saude/assets/academia/')+(["acad_triceps_frances","acad_infra_paralelas","acad_triceps_inverso","acad_crucifixo45","acad_abdutor","acad_mesa_flexora","acad_cadeira_flexora"].includes(id)?id+'-v2':id)+'.png';}
-$('#academiaImportar').addEventListener('change',async function(){var file=this.files[0];if(!file)return;try{if(file.size>40000)throw Error('Arquivo grande demais.');if(!S.data||!S.data.me)throw Error('Entre no app primeiro.');var ficha=academiaValidar(JSON.parse(await file.text()));localStorage.setItem(academiaChave(),JSON.stringify(ficha));academiaRender();$('#academiaStatus').textContent='Ficha importada neste navegador.';}catch(e){$('#academiaStatus').textContent=e.message||'Arquivo inválido.';}this.value='';});
+var academiaEnviando=false;
+function academiaLocal(){try{var f=JSON.parse(localStorage.getItem(academiaChave())||'null');return f?academiaValidar(f):null;}catch(e){return null;}}
+async function academiaSalvar(ficha){
+ if(academiaEnviando)return;
+ if(!S.data||S.data.academiaVersion!==1)throw Error('Atualize a implantação do Apps Script para salvar a ficha na planilha.');
+ var tk=S.t,owner=S.data.me.id,rev=S.data.academia?S.data.academia.revisao:null;
+ academiaEnviando=true;$('#academiaStatus').textContent='Salvando ficha na sua planilha…';
+ try{
+  var resp=await call({action:'academiaSalvar',t:tk,revisao:rev,ficha:academiaValidar(ficha)});
+  if(S.t!==tk||!S.data||S.data.me.id!==owner)return;
+  if(!resp.ok){if(handleErr(resp))return;throw Error(resp.message||'Não foi possível salvar. Tente novamente.');}
+  S.data.academia=resp.academia;$('#academiaTexto').value='';academiaRender();
+  $('#academiaStatus').textContent='Ficha salva na planilha. Ela aparecerá no PC e no celular ao entrar com seu usuário.';
+ }finally{academiaEnviando=false;}
+}
+$('#academiaImportar').addEventListener('change',async function(){var file=this.files[0];if(!file)return;var tk=S.t;try{if(file.size>40000)throw Error('Arquivo grande demais.');var raw=await file.text();if(S.t!==tk)return;await academiaSalvar(JSON.parse(raw));}catch(e){$('#academiaStatus').textContent=e.message||'Arquivo inválido.';}this.value='';});
+$('#academiaMigrar').addEventListener('click',async function(){try{var f=academiaLocal();if(f)await academiaSalvar(f);}catch(e){$('#academiaStatus').textContent=e.message;}});
+$('#academiaTextoSalvar').addEventListener('click',async function(){try{await academiaSalvar(JSON.parse($('#academiaTexto').value));}catch(e){$('#academiaStatus').textContent=e.message||'Ficha inválida.';}});
+
 $('#tab-academia').addEventListener('click',function(e){var b=e.target.closest('[data-acad-imagem],[data-treino-imagem]');if(!b)return;var id=b.dataset.acadImagem||b.dataset.treinoImagem,ex=ACADEMIA_EX[id]||TREINO_EX[id];if(!ex)return;$('#treinoImagemTitulo').textContent=ex.nome;$('#treinoImagemGrande').src=ACADEMIA_EX[id]?academiaUrl(id):treinoImagemUrl(id);$('#treinoImagemGrande').alt=ex.nome+': etapas do movimento';$('#treinoImagemLegenda').textContent=ex.como+' Atenção: '+ex.erro;$('#treinoImagemDialog').showModal();});
 
 // ---------- navegação ----------
